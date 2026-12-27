@@ -1,0 +1,54 @@
+{
+  "expo": {
+    "name": "Mealicious",
+    "slug": "mealicious",
+    "version": "1.0.0",
+    "scheme": "mealicious",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "plugins": [
+      "expo-router",
+      [
+        "expo-notifications",
+        {
+          "defaultChannel": "mealicious-reminders",
+          "color": "#A43716"
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Izinkan Mealicious mengakses lokasi untuk mencari toko terdekat."
+        }
+      ],
+      "expo-secure-store"
+    ],
+    "experiments": {
+      "typedRoutes": false
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "static"
+    },
+   "android": {
+  "package": "com.mealicious.app",
+   "googleServicesFile": "./google-services.json",
+  "usesCleartextTraffic": true
+},
+    "ios": {
+      "bundleIdentifier": "com.mealicious.app"
+    },
+    "backgroundColor": "#FCF8FF",
+    "extra": {
+      "backendUrl": "https://mealicious-backend.vercel.app",
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "ce9147c3-5d0d-4013-8a48-83d925c315eb"
+      }
+    }
+  }
+}

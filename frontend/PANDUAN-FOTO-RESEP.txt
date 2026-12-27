@@ -1,0 +1,10 @@
+PANDUAN FOTO RESEP MEALICIOUS
+
+1. Buka folder frontend/assets/images.
+2. Di dalamnya ada 19 file JPG contoh/placeholder.
+3. Ganti isi foto dengan foto makanan milikmu. Pertahankan nama file yang sudah ada.
+   Contoh: nasi-goreng-kos.jpg untuk resep Nasi Goreng Kos Spesial.
+4. Format yang disarankan: JPG/JPEG, foto landscape atau persegi, minimal 600 px.
+5. Setelah mengganti foto, jalankan ulang Expo. Jika gambar lama masih muncul, hentikan Expo lalu jalankan: npx expo start -c
+
+Gambar digunakan otomatis di kartu katalog dan halaman detail resep. Tidak perlu mengubah server.py atau database untuk mengganti foto.
