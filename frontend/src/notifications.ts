@@ -12,7 +12,7 @@ const inExpoGo = Constants.executionEnvironment === ExecutionEnvironment.StoreCl
 export const notificationsAvailable = Platform.OS !== "web" && !(Platform.OS === "android" && inExpoGo);
 
 let cached: NotificationsModule | null | undefined;
- //..
+
 export function getNotifications(): NotificationsModule | null {
   if (!notificationsAvailable) return null;
   if (cached === undefined) {
@@ -82,7 +82,7 @@ async function ensureChannels(N: NotificationsModule) {
   channelsReady = true;
 }
 
-// Channel harus ada SEBELUM izin diminta (syarat Android 13+)..
+// Channel harus ada SEBELUM izin diminta (syarat Android 13+).
 export async function ensurePermission(ask = true): Promise<boolean> {
   const N = getNotifications();
   if (!N) return false;
@@ -104,15 +104,16 @@ export async function hasPermission(): Promise<boolean> {
 /* ------------------------------------------------------------------ */
 /* Tujuan saat notifikasi diketuk                                      */
 /* ------------------------------------------------------------------ */
+const ALLOWED_ROUTE = /^\/(pantry|shopping|collections|recipe\/[\w-]+|cook\/[\w-]+|\(tabs\)(\/index)?)$/;
 
-const ALLOWED_ROUTE = /^\/(pantry|shopping|collections|recipe\/[\w-]+|cook\/[\w-]+|\(tabs\)(\/[\w-]+)?)$/;
+export const HOME_ROUTE = "/(tabs)";
 
 export function routeFromResponse(response: { notification: { request: { content: { data?: unknown } } } } | null | undefined): string | null {
-  const data = response?.notification?.request?.content?.data as { route?: unknown } | undefined;
+  if (!response) return null;
+  const data = response.notification?.request?.content?.data as { route?: unknown } | undefined;
   const route = typeof data?.route === "string" ? data.route : null;
-  return route && ALLOWED_ROUTE.test(route) ? route : null;
+  return route && ALLOWED_ROUTE.test(route) ? route : HOME_ROUTE;
 }
-
 /* ------------------------------------------------------------------ */
 /* Penjadwalan                                                         */
 /* ------------------------------------------------------------------ */
@@ -231,7 +232,7 @@ export function clearAllReminders(): Promise<void> {
 }
 
 /* ------------------------------------------------------------------ */
-/* Timer masak & notifikasi uji coba                                   */
+/* Timer masak                                                         */
 /* ------------------------------------------------------------------ */
 
 export async function scheduleCookTimer(recipeId: string, recipeTitle: string, seconds: number): Promise<"ok" | "unavailable" | "denied"> {
@@ -253,19 +254,4 @@ export async function scheduleCookTimer(recipeId: string, recipeTitle: string, s
 
 export async function cancelCookTimer() {
   try { await getNotifications()?.cancelScheduledNotificationAsync(ID_COOK); } catch { /* abaikan */ }
-}
-
-export async function sendTestNotification(): Promise<"ok" | "unavailable" | "denied"> {
-  const N = getNotifications();
-  if (!N) return "unavailable";
-  if (!(await ensurePermission(true))) return "denied";
-  try {
-    await N.scheduleNotificationAsync({
-      content: { title: "Notifikasi Mealicious aktif 🎉", body: "Kalau ini muncul sebagai pop up, pengingatmu sudah siap.", data: { route: "/(tabs)" }, color: BRAND_COLOR },
-      trigger: { type: N.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: 3, repeats: false, channelId: CHANNEL_REMINDER },
-    });
-    return "ok";
-  } catch {
-    return "denied";
-  }
 }

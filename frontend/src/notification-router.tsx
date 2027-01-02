@@ -3,7 +3,6 @@ import { useEffect, useRef } from "react";
 
 import { useAuth } from "@/src/auth";
 import { getNotifications, routeFromResponse } from "@/src/notifications";
-import { usePushRegistration } from "@/src/push";
 
 // Mengarahkan pengguna ke layar yang tepat saat notifikasi diketuk, termasuk ketika
 // aplikasi sedang tertutup total (cold start). Ditunggu sampai navigasi siap dan sudah masuk akun.
@@ -11,7 +10,6 @@ export function NotificationRouter() {
   const router = useRouter();
   const { status } = useAuth();
   const navigationState = useRootNavigationState();
-  usePushRegistration(status === "signedIn");
   const ready = Boolean(navigationState?.key) && status === "signedIn";
   const pending = useRef<string | null>(null);
   const handled = useRef(new Set<string>());

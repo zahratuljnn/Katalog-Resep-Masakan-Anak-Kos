@@ -262,7 +262,7 @@ def test_resep_dan_data_statis_tidak_berubah(client):
     assert len(recipes) == 19  # sama dengan jumlah resep di server.py versi MongoDB
     assert [r["id"] for r in client.get("/api/recipes?category=Nasi", headers=auth(session)).json()] == ["nasi-goreng-kos", "nasi-telur-kecap"]
     assert client.get("/api/recipes/tumis-kangkung", headers=auth(session)).json()["title"] == "Tumis Kangkung Bawang"
-    assert client.get("/api/stores/nearby?lat=-7.9&lng=112.6", headers=auth(session)).status_code == 200
+    assert client.get("/api/stores/nearby?lat=-7.9&lng=112.6", headers=auth(session)).status_code == 404  # toko dummy sudah dihapus
 
 
 # --------------------------------------------------------------- penanganan error
@@ -381,39 +381,6 @@ TOKEN = "ExponentPushToken[abcdefghijklmnopqrstuv]"
 TOKEN_2 = "ExponentPushToken[zyxwvutsrqponmlkjihgfe]"
 
 
-class FakeExpo:
-    """Meniru layanan Expo Push (https://exp.host/--/api/v2/push/send)."""
-
-    def __init__(self):
-        self.requests = []
-        self.mode = "ok"
-
-    def __call__(self, request: httpx.Request) -> httpx.Response:
-        self.requests.append(request)
-        if self.mode == "down":
-            raise httpx.ConnectError("jaringan mati")
-        if self.mode == "http500":
-            return httpx.Response(500, json={"errors": [{"message": "boom"}]})
-        if self.mode == "garbage":
-            return httpx.Response(200, json={"errors": [{"message": "payload salah"}]})
-        messages = json.loads(request.content)
-        if self.mode == "not_registered":
-            tickets = [{"status": "error", "message": "device gone", "details": {"error": "DeviceNotRegistered"}} for _ in messages]
-        else:
-            tickets = [{"status": "ok", "id": f"tiket-{i}"} for i, _ in enumerate(messages)]
-        return httpx.Response(200, json={"data": tickets})
-
-    def messages(self):
-        return json.loads(self.requests[0].content)
-
-
-@pytest.fixture
-def expo(monkeypatch):
-    fake_expo = FakeExpo()
-    monkeypatch.setattr(server, "expo_http_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(fake_expo)))
-    return fake_expo
-
-
 def register_token(client, session, token=TOKEN, **extra):
     return client.post("/api/push/register", json={"token": token, **extra}, headers=auth(session))
 
@@ -439,95 +406,3 @@ def test_push_register_validasi_dan_wajib_login(client):
     assert register_token(client, session, platform="windows").status_code == 422
     assert register_token(client, session, token="ExpoPushToken[abcdefghijklmnopqrstuv]").status_code == 200  # format lama tetap diterima
     assert client.post("/api/push/register", json={"token": TOKEN}).status_code == 401
-
-
-def test_push_test_mengirim_ke_layanan_expo(client, expo):
-    session = register(client).json()
-    register_token(client, session)
-    response = client.post("/api/push/test", json={"route": "/shopping"}, headers=auth(session))
-    assert response.status_code == 200
-    assert response.json() == {"devices": 1, "accepted": 1, "errors": []}
-    assert str(expo.requests[0].url) == "https://exp.host/--/api/v2/push/send"
-    assert expo.messages() == [{
-        "to": TOKEN,
-        "title": server.PushTestInput().title,
-        "body": server.PushTestInput().body,
-        "data": {"route": "/shopping"},
-        "channelId": "mealicious-reminders",
-        "sound": "default",
-        "priority": "high",
-    }]
-
-
-def test_push_test_tanpa_perangkat_terdaftar_404(client, expo):
-    session = register(client).json()
-    response = client.post("/api/push/test", json={}, headers=auth(session))
-    assert response.status_code == 404 and "Belum ada perangkat" in response.json()["detail"]
-    assert expo.requests == []  # tidak ada yang dikirim ke Expo
-
-
-def test_push_test_hanya_ke_perangkat_milik_sendiri(client, expo):
-    a = register(client, email="a@example.com").json()
-    b = register(client, email="b@example.com").json()
-    register_token(client, a, token=TOKEN)
-    register_token(client, b, token=TOKEN_2)
-    assert client.post("/api/push/test", json={}, headers=auth(a)).json()["devices"] == 1
-    assert [m["to"] for m in expo.messages()] == [TOKEN]  # token milik akun lain tidak ikut dikirimi
-
-
-def test_push_test_banyak_perangkat_satu_akun(client, expo):
-    session = register(client).json()
-    register_token(client, session, token=TOKEN)
-    register_token(client, session, token=TOKEN_2)
-    response = client.post("/api/push/test", json={}, headers=auth(session)).json()
-    assert response == {"devices": 2, "accepted": 2, "errors": []}
-    assert sorted(m["to"] for m in expo.messages()) == sorted([TOKEN, TOKEN_2])
-
-
-@pytest.mark.parametrize(
-    "payload",
-    [{"route": "/admin"}, {"route": "https://jahat.example"}, {"route": "/recipe/../x"}, {"delay_seconds": 9}, {"delay_seconds": -1}, {"title": "   "}, {"body": ""}, {"title": "x" * 81}],
-)
-def test_push_test_validasi_input(client, expo, payload):
-    session = register(client).json()
-    register_token(client, session)
-    assert client.post("/api/push/test", json=payload, headers=auth(session)).status_code == 422
-    assert expo.requests == []
-
-
-def test_push_test_jeda_dan_wajib_login(client, expo, monkeypatch):
-    waits = []
-
-    async def fake_delay(seconds):
-        waits.append(seconds)
-
-    monkeypatch.setattr(server, "push_delay", fake_delay)
-    session = register(client).json()
-    register_token(client, session)
-    assert client.post("/api/push/test", json={"delay_seconds": 5}, headers=auth(session)).status_code == 200
-    assert waits == [5]
-    assert client.post("/api/push/test", json={}).status_code == 401
-
-
-def test_push_test_token_mati_dihapus_dari_database(client, fake, expo):
-    session = register(client).json()
-    register_token(client, session)
-    expo.mode = "not_registered"
-    response = client.post("/api/push/test", json={}, headers=auth(session)).json()
-    assert response == {"devices": 1, "accepted": 0, "errors": ["DeviceNotRegistered"]}
-    assert fake.tables["push_tokens"] == []
-
-
-@pytest.mark.parametrize("mode", ["down", "http500", "garbage"])
-def test_push_test_layanan_expo_bermasalah_502(client, fake, expo, mode):
-    session = register(client).json()
-    register_token(client, session)
-    expo.mode = mode
-    response = client.post("/api/push/test", json={}, headers=auth(session))
-    assert response.status_code == 502
-    assert len(fake.tables["push_tokens"]) == 1  # token tidak dihapus hanya karena Expo sedang bermasalah
-
-
-def test_delete_wajib_ada_filter(fake):
-    with pytest.raises(ValueError):
-        asyncio.run(make_db(fake).delete("push_tokens"))

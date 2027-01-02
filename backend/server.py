@@ -8,7 +8,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal, Optional
 
-import httpx
 import jwt
 from dotenv import load_dotenv
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, status
@@ -24,6 +23,9 @@ ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
 
 JWT_SECRET = os.environ.get("JWT_SECRET", "development-only-change-this-secret")
+if os.environ.get("VERCEL") and JWT_SECRET == "development-only-change-this-secret":
+    # Di Vercel, secret bawaan tidak boleh dipakai: token login bisa dipalsukan siapa saja.
+    raise RuntimeError("JWT_SECRET belum diisi di Environment Variables Vercel.")
 JWT_ALGORITHM = "HS256"
 ACCESS_MINUTES = 60 * 24
 REFRESH_DAYS = 30
@@ -35,6 +37,7 @@ security = HTTPBearer(auto_error=False)
 logger = logging.getLogger(__name__)
 login_throttle = LoginThrottle(max_failures=5, window_seconds=15 * 60)
 DUMMY_HASH = hash_password("tidak-dipakai")
+
 
 
 @asynccontextmanager
@@ -167,7 +170,8 @@ class RefreshInput(BaseModel):
 
 
 RECIPES: list[Recipe] = [
-    Recipe(id="nasi-goreng-kos", title="Nasi Goreng Kos Spesial", subtitle="Sisa nasi jadi makan malam juara", category="Nasi", collection=["Satu Wajan", "3 Bahan", "Budget < Rp10 Rb"], time_minutes=12, price=9000, rating=4.9, difficulty="Mudah", accent="#A43716", ingredients=[Ingredient(name="Nasi putih", amount="1 piring", category="Pokok"), Ingredient(name="Telur", amount="1 butir", category="Protein"), Ingredient(name="Bawang putih", amount="1 siung", category="Bumbu"), Ingredient(name="Kecap manis", amount="1 sdm", category="Bumbu")], steps=["Panaskan sedikit minyak di wajan.", "Tumis bawang putih sampai harum, lalu masukkan telur dan orak-arik.", "Masukkan nasi dan kecap. Aduk sampai bumbu rata dan nasi sedikit kering.", "Cicipi, angkat, lalu sajikan hangat."], tip="Tambahkan irisan cabai kalau kamu suka rasa yang lebih nendang."),
+    Recipe(id="nasi-goreng-kos", 
+           title="Nasi Goreng Kos Spesial", subtitle="Sisa nasi jadi makan malam juara", category="Nasi", collection=["Satu Wajan", "3 Bahan", "Budget < Rp10 Rb"], time_minutes=12, price=9000, rating=4.9, difficulty="Mudah", accent="#A43716", ingredients=[Ingredient(name="Nasi putih", amount="1 piring", category="Pokok"), Ingredient(name="Telur", amount="1 butir", category="Protein"), Ingredient(name="Bawang putih", amount="1 siung", category="Bumbu"), Ingredient(name="Kecap manis", amount="1 sdm", category="Bumbu")], steps=["Panaskan sedikit minyak di wajan.", "Tumis bawang putih sampai harum, lalu masukkan telur dan orak-arik.", "Masukkan nasi dan kecap. Aduk sampai bumbu rata dan nasi sedikit kering.", "Cicipi, angkat, lalu sajikan hangat."], tip="Tambahkan irisan cabai kalau kamu suka rasa yang lebih nendang."),
     Recipe(id="mie-telur-kornet", title="Mie Telur Kornet", subtitle="Comfort food sat-set 10 menit", category="Mie", collection=["3 Bahan", "Camilan Malam"], time_minutes=10, price=11000, rating=4.8, difficulty="Mudah", accent="#D97706", ingredients=[Ingredient(name="Mie instan", amount="1 bungkus", category="Pokok"), Ingredient(name="Telur", amount="1 butir", category="Protein"), Ingredient(name="Kornet", amount="2 sdm", category="Protein")], steps=["Rebus mie sampai setengah matang, tiriskan.", "Tumis kornet sebentar lalu masukkan telur dan orak-arik.", "Masukkan mie dan bumbu, aduk sampai tercampur.", "Sajikan dengan daun bawang jika ada."], tip="Jangan terlalu lama merebus mie supaya teksturnya tetap kenyal."),
     Recipe(id="telur-geprek-sambal", title="Telur Geprek Sambal", subtitle="Pedas gurih, dompet tetap aman", category="Telur", collection=["Budget < Rp10 Rb", "Camilan Malam"], time_minutes=15, price=8000, rating=4.7, difficulty="Mudah", accent="#C53030", ingredients=[Ingredient(name="Telur", amount="2 butir", category="Protein"), Ingredient(name="Tepung serbaguna", amount="3 sdm", category="Pokok"), Ingredient(name="Cabai rawit", amount="5 buah", category="Bumbu"), Ingredient(name="Bawang putih", amount="1 siung", category="Bumbu")], steps=["Kocok telur, balur dengan tepung, lalu goreng hingga keemasan.", "Ulek cabai dan bawang putih dengan sedikit garam.", "Geprek telur di atas sambal sampai retak.", "Makan bersama nasi hangat."], tip="Goreng dengan api sedang agar bagian luar renyah tanpa cepat gosong."),
     Recipe(id="tumis-kangkung", title="Tumis Kangkung Bawang", subtitle="Sayur hijau cepat untuk satu orang", category="Sayur", collection=["Satu Wajan", "Budget < Rp10 Rb"], time_minutes=8, price=7000, rating=4.6, difficulty="Mudah", accent="#4E6B56", ingredients=[Ingredient(name="Kangkung", amount="1 ikat kecil", category="Sayur"), Ingredient(name="Bawang putih", amount="2 siung", category="Bumbu"), Ingredient(name="Saus tiram", amount="1 sdt", category="Bumbu")], steps=["Petik kangkung dan cuci bersih.", "Tumis bawang putih sampai wangi.", "Masukkan kangkung, saus tiram, dan sedikit air.", "Aduk cepat selama 2 menit lalu angkat."], tip="Masak singkat supaya warna kangkung tetap cantik dan teksturnya renyah."),
@@ -189,62 +193,6 @@ RECIPES: list[Recipe] = [
 ]
 
 RECIPE_BY_ID = {recipe.id: recipe for recipe in RECIPES}
-
-# --------------------------------------------------------------------------------------
-# Push notification jarak jauh: backend -> layanan Expo Push -> FCM (Android) -> HP
-# --------------------------------------------------------------------------------------
-EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send"
-PUSH_CHANNEL_ID = "mealicious-reminders"  # sama dengan channel yang dibuat aplikasi (src/notifications.ts)
-PUSH_TOKEN_PATTERN = re.compile(r"^Expo(nent)?PushToken\[[A-Za-z0-9_-]{10,}\]$")
-# Tujuan yang boleh dibuka saat notifikasi diketuk; harus sama dengan ALLOWED_ROUTE di aplikasi.
-PUSH_ROUTE_PATTERN = re.compile(r"^/(pantry|shopping|collections|recipe/[\w-]+|cook/[\w-]+|\(tabs\)(/[\w-]+)?)$")
-
-
-def expo_http_client() -> httpx.AsyncClient:
-    # Dibuat per permintaan (tidak dipakai ulang) supaya aman di hosting serverless yang mengganti event loop.
-    return httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=5.0))
-
-
-async def push_delay(seconds: int) -> None:
-    await asyncio.sleep(seconds)
-
-
-async def send_push(user_id: str, title: str, body: str, route: str) -> None:
-    """Kirim push otomatis ke semua perangkat milik user saat ada kejadian di aplikasi."""
-    try:
-        rows = await db.select_many("push_tokens", columns="token", user_id=user_id)
-        tokens = [row["token"] for row in rows if row.get("token")]
-        if not tokens:
-            return
-        messages = [
-            {
-                "to": token,
-                "title": title,
-                "body": body,
-                "data": {"route": route},
-                "channelId": PUSH_CHANNEL_ID,
-                "sound": "default",
-                "priority": "high",
-            }
-            for token in tokens
-        ]
-        async with expo_http_client() as client:
-            response = await client.post(EXPO_PUSH_URL, json=messages, headers={"Accept": "application/json"})
-        if response.status_code >= 400:
-            logger.error("Expo Push menolak permintaan (%s): %s", response.status_code, response.text[:300])
-            return
-        tickets = response.json().get("data")
-        if not isinstance(tickets, list):
-            return
-        for token, ticket in zip(tokens, tickets):
-            if ticket.get("status") == "ok":
-                continue
-            reason = (ticket.get("details") or {}).get("error") or ticket.get("message") or "error"
-            logger.warning("Push gagal untuk token %s: %s", token[:24], reason)
-            if reason == "DeviceNotRegistered":
-                await db.delete("push_tokens", token=token)
-    except Exception as exc:  # notif gagal tidak boleh menggagalkan simpan belanja
-        logger.error("Gagal kirim push: %s", exc)
 
 
 def make_token(user_id: str, kind: str, expires: timedelta) -> str:
@@ -400,7 +348,12 @@ async def home(user_id: str = Depends(current_user)) -> dict[str, Any]:
         available = sum(item.name.lower() in pantry_names for item in recipe.ingredients)
         matches.append((available / len(recipe.ingredients), recipe))
     matches.sort(key=lambda pair: pair[0], reverse=True)
-    return {"pantry_count": len(state.get("pantry", [])), "favorite_count": len(state.get("favorites", [])), "quick_recipes": quick, "picked_recipes": picked, "best_match": matches[0][1] if matches else RECIPES[0], "tip": "Masak porsi secukupnya, simpan sisanya dengan rapi, dan jangan lupa minum air."}
+    return {"pantry_count": len(state.get(
+        "pantry", [])), 
+            "favorite_count": len(state.get("favorites", [])), 
+            "quick_recipes": quick, "picked_recipes": picked, 
+            "best_match": matches[0][1] if matches else RECIPES[0], 
+            "tip": "Masak porsi secukupnya, simpan sisanya dengan rapi, dan jangan lupa minum air."}
 
 
 @api_router.get("/me/state")
@@ -466,7 +419,6 @@ async def add_shopping(input: AddShopping, user_id: str = Depends(current_user))
     shopping_list = list(state.get("shopping", []))
     shopping_list.append(item.model_dump())
     await update_state(user_id, "shopping", shopping_list)
-    await send_push(user_id, "Daftar belanja diperbarui", f"{input.name} sudah ditambahkan.", "/shopping")
     return item
 
 
@@ -489,10 +441,10 @@ async def delete_shopping(item_id: str, user_id: str = Depends(current_user)) ->
     return {"deleted": True}
 
 
-@api_router.get("/stores/nearby")
-async def nearby_stores(lat: float = Query(..., ge=-90, le=90), lng: float = Query(..., ge=-180, le=180), _: str = Depends(current_user)) -> list[dict[str, Any]]:
-    # Store results stay useful in preview and can be replaced with a real provider later.
-    return [{"id": "warung-ibu", "name": "Warung Ibu Sari", "distance": "0,4 km", "type": "Warung bahan harian", "lat": lat + 0.002, "lng": lng + 0.001}, {"id": "minimarket-ceria", "name": "Minimarket Ceria", "distance": "0,8 km", "type": "Minimarket 24 jam", "lat": lat - 0.004, "lng": lng + 0.003}, {"id": "pasar-pagi", "name": "Pasar Pagi Kos", "distance": "1,2 km", "type": "Pasar tradisional", "lat": lat + 0.006, "lng": lng - 0.002}]
+# --------------------------------------------------------------------------------------
+# Pendaftaran token push perangkat (Modul 6). Pengiriman push diuji lewat https://expo.dev/notifications
+# --------------------------------------------------------------------------------------
+PUSH_TOKEN_PATTERN = re.compile(r"^Expo(nent)?PushToken\[[A-Za-z0-9_-]{10,}\]$")
 
 
 class PushRegisterInput(BaseModel):
@@ -508,28 +460,6 @@ class PushRegisterInput(BaseModel):
         return value
 
 
-class PushTestInput(BaseModel):
-    title: str = Field(default="Mealicious dari server", max_length=80)
-    body: str = Field(default="Ini push jarak jauh yang dikirim lewat backend.", max_length=200)
-    route: str = "/(tabs)"
-    delay_seconds: int = Field(default=0, ge=0, le=8)
-
-    @field_validator("title", "body")
-    @classmethod
-    def not_blank(cls, value: str) -> str:
-        value = value.strip()
-        if not value:
-            raise ValueError("Tidak boleh kosong")
-        return value
-
-    @field_validator("route")
-    @classmethod
-    def known_route(cls, value: str) -> str:
-        if not PUSH_ROUTE_PATTERN.match(value):
-            raise ValueError("Tujuan notifikasi tidak dikenal")
-        return value
-
-
 @api_router.post("/push/register")
 async def register_push_token(input: PushRegisterInput, user_id: str = Depends(current_user)) -> dict[str, bool]:
     # Token yang sama di-upsert: kalau HP berpindah akun, token otomatis berpindah ke akun yang sedang masuk.
@@ -539,45 +469,6 @@ async def register_push_token(input: PushRegisterInput, user_id: str = Depends(c
         on_conflict="token",
     )
     return {"registered": True}
-
-
-@api_router.post("/push/test")
-async def send_test_push(input: PushTestInput, user_id: str = Depends(current_user)) -> dict[str, Any]:
-    """Kirim push uji ke semua perangkat milik akun yang sedang masuk (lewat layanan Expo Push)."""
-    tokens = [row["token"] for row in await db.select_many("push_tokens", columns="token", user_id=user_id)]
-    if not tokens:
-        raise HTTPException(status_code=404, detail="Belum ada perangkat terdaftar untuk akunmu. Buka aplikasi hasil build, izinkan notifikasi, lalu coba lagi.")
-    if input.delay_seconds:
-        await push_delay(input.delay_seconds)
-    messages = [
-        {"to": token, "title": input.title, "body": input.body, "data": {"route": input.route}, "channelId": PUSH_CHANNEL_ID, "sound": "default", "priority": "high"}
-        for token in tokens
-    ]
-    try:
-        async with expo_http_client() as client:
-            response = await client.post(EXPO_PUSH_URL, json=messages, headers={"Accept": "application/json"})
-    except httpx.HTTPError as exc:
-        logger.error("Layanan push Expo tidak terjangkau (%s): %s", type(exc).__name__, exc)
-        raise HTTPException(status_code=502, detail="Tidak bisa menghubungi layanan push Expo. Coba lagi sebentar.") from exc
-    if response.status_code >= 400:
-        logger.error("Layanan push Expo menolak permintaan: %s %s", response.status_code, response.text[:300])
-        raise HTTPException(status_code=502, detail=f"Layanan push Expo menolak permintaan (kode {response.status_code}).")
-    try:
-        tickets = response.json().get("data")
-    except (ValueError, AttributeError):
-        tickets = None
-    if not isinstance(tickets, list):
-        raise HTTPException(status_code=502, detail="Respons layanan push Expo tidak dikenali.")
-    accepted, errors = 0, []
-    for token, ticket in zip(tokens, tickets):
-        if ticket.get("status") == "ok":
-            accepted += 1
-            continue
-        reason = (ticket.get("details") or {}).get("error") or ticket.get("message") or "error"
-        errors.append(reason)
-        if reason == "DeviceNotRegistered":  # aplikasi sudah dihapus / token kedaluwarsa
-            await db.delete("push_tokens", token=token)
-    return {"devices": len(tokens), "accepted": accepted, "errors": errors}
 
 
 app.include_router(api_router)

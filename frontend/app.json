@@ -30,11 +30,10 @@
       "bundler": "metro",
       "output": "static"
     },
-   "android": {
-  "package": "com.mealicious.app",
-   "googleServicesFile": "./google-services.json",
-  "usesCleartextTraffic": true
-},
+    "android": {
+      "package": "com.mealicious.app",
+      "usesCleartextTraffic": true
+    },
     "ios": {
       "bundleIdentifier": "com.mealicious.app"
     },
@@ -47,8 +46,9 @@
         }
       },
       "eas": {
-        "projectId": "ce9147c3-5d0d-4013-8a48-83d925c315eb"
+        "projectId": "e5613912-b35f-4964-b037-f73b0276c155"
       }
-    }
+    },
+    "owner": "vanisa341"
   }
 }

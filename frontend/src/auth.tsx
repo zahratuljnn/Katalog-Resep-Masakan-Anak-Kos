@@ -20,7 +20,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let active = true;
-    // Refresh token ditolak server (kedaluwarsa / akun dihapus): kembali ke layar masuk.
     setSessionExpiredHandler(() => {
       setUser(null);
       setStatus("signedOut");
@@ -39,8 +38,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       } catch (error) {
         if (!active) return;
-        // Tanpa koneksi: tetap masuk memakai profil tersimpan supaya data cache bisa dibuka.
-        if (error instanceof ApiError && error.offline) {
+        // Tanpa koneksi, atau server sedang error (5xx): tetap masuk memakai profil tersimpan supaya data cache bisa dibuka.
+        if (error instanceof ApiError && (error.offline || (error.status ?? 0) >= 500)) {
           const saved = await auth.storedUser();
           if (saved && active) {
             setUser(saved);

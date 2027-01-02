@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useMealicious } from "@/src/app-state";
 import { cancelCookTimer, scheduleCookTimer } from "@/src/notifications";
+import { playTimerAlarm, prepareTimerAlerts, releaseTimerAlarm, stopTimerAlarm } from "@/src/timer-alerts";
 import { makeStyles, useTheme } from "@/src/theme";
 
 export default function CookMode() {
@@ -19,8 +20,15 @@ export default function CookMode() {
   const [step, setStep] = useState(0);
   const [seconds, setSeconds] = useState(60);
   useEffect(() => { const timer = setInterval(() => setSeconds((value) => value > 0 ? value - 1 : 0), 1000); return () => clearInterval(timer); }, []);
+  // Bunyi alarm (expo-audio) saat waktu habis; berhenti saat Ulangi/Lanjut ditekan atau layar ditutup.
+  useEffect(() => { void prepareTimerAlerts(); return () => { stopTimerAlarm(); releaseTimerAlarm(); }; }, []);
+  useEffect(() => { if (seconds === 0) playTimerAlarm(true); }, [seconds]);
   if (!recipe) return null;
-  const resetTimer = () => { setSeconds(60); void cancelCookTimer(); };
+  const resetTimer = () => {
+     stopTimerAlarm(); 
+     setSeconds(60); 
+     void cancelCookTimer(); };
+     
   const next = () => { if (step < recipe.steps.length - 1) { setStep((value) => value + 1); resetTimer(); } else { void cancelCookTimer(); router.back(); } };
   const notify = async () => {
     if (seconds <= 0) { Alert.alert("Timer sudah selesai", "Tekan Ulangi dulu kalau mau pasang pengingat lagi."); return; }

@@ -1,28 +1,19 @@
 import { Ionicons } from "@expo/vector-icons";
 import React, { useCallback, useEffect, useState } from "react";
+import * as Clipboard from "expo-clipboard";
 import { Alert, AppState, Linking, Pressable, StyleSheet, Switch, Text, View } from "react-native";
 
-import { api } from "@/src/api";
 import { useMealicious } from "@/src/app-state";
-import { DINNER_HOUR_OPTIONS, ensurePermission, hasPermission, notificationsAvailable, NotificationPrefs, sendTestNotification } from "@/src/notifications";
-import { registerPushToken, usePushState, type PushStatus } from "@/src/push";
+import { DINNER_HOUR_OPTIONS, ensurePermission, hasPermission, notificationsAvailable, NotificationPrefs } from "@/src/notifications";
+import { registerForPushNotificationsAsync } from "@/src/push-token";
 import { makeStyles, useTheme } from "@/src/theme";
 
-type ToggleKey = "dinner" | "expiry" | "halaman_baru";
-
-const PUSH_STATUS: Record<PushStatus, { icon: keyof typeof Ionicons.glyphMap; label: string }> = {
-  idle: { icon: "information-circle-outline", label: "Belum didaftarkan" },
-  registering: { icon: "hourglass-outline", label: "Mendaftarkan perangkat..." },
-  registered: { icon: "checkmark-circle-outline", label: "Terdaftar di server" },
-  unavailable: { icon: "information-circle-outline", label: "Tidak tersedia" },
-  denied: { icon: "notifications-off-outline", label: "Izin notifikasi belum diberikan" },
-  error: { icon: "alert-circle-outline", label: "Gagal mendaftar" },
-};
+type ToggleKey = "dinner" | "expiry" | "shopping";
 
 const ROWS: Array<{ key: ToggleKey; icon: keyof typeof Ionicons.glyphMap; title: string; sub: string }> = [
   { key: "dinner", icon: "restaurant-outline", title: "Pengingat makan malam", sub: "Rekomendasi resep setiap hari" },
   { key: "expiry", icon: "alarm-outline", title: "Bahan hampir kedaluwarsa", sub: "H-1 dan hari-H pukul 09.00 (isi tanggal di Pantry)" },
-  { key: "halaman_baru", icon: "cart-outline", title: "Daftar belanja", sub: "Pukul 16.00 kalau ada item belum dibeli" },
+  { key: "shopping", icon: "cart-outline", title: "Daftar belanja", sub: "Pukul 16.00 kalau ada item belum dibeli" },
 ];
 
 export function NotificationSettings() {
@@ -30,7 +21,8 @@ export function NotificationSettings() {
   const styles = useStyles();
   const { notifPrefs, updateNotifPrefs } = useMealicious();
   const [allowed, setAllowed] = useState<boolean | null>(null);
-  const push = usePushState();
+  const [pushToken, setPushToken] = useState<string | null>(null);
+  const [registering, setRegistering] = useState(false);
 
   const checkPermission = useCallback(() => { void hasPermission().then(setAllowed); }, []);
   useEffect(() => {
@@ -56,24 +48,23 @@ export function NotificationSettings() {
     updateNotifPrefs({ [key]: value } as Partial<NotificationPrefs>);
   };
 
-  const test = async () => {
-    const result = await sendTestNotification();
-    if (result === "ok") Alert.alert("Notifikasi uji coba dikirim", "Tunggu 3 detik. Biar pop up-nya terlihat, tutup aplikasi atau kunci layar dulu.");
-    else { setAllowed(false); Alert.alert("Belum bisa mengirim", "Pastikan izin notifikasi untuk Mealicious aktif di Pengaturan HP."); }
-  };
-
-  const sendRemote = async () => {
-    try {
-      const result = await api.sendTestPush();
-      if (result.accepted > 0) Alert.alert("Push dikirim dari server", "Notifikasinya masuk lewat internet beberapa detik lagi. Biar pop up-nya terlihat, tekan Home atau kunci layar sekarang.");
-      else Alert.alert("Push ditolak", result.errors.join(", ") || "Coba daftarkan ulang perangkat.");
-    } catch (error) {
-      Alert.alert("Belum bisa mengirim push", error instanceof Error ? error.message : "Coba lagi sebentar.");
+  // MODUL 6: daftar token push perangkat ini (data asli dari Expo Push Service)
+  const registerToken = async () => {
+    setRegistering(true);
+    const result = await registerForPushNotificationsAsync();
+    setRegistering(false);
+    if (result.ok) {
+      setPushToken(result.token);
+      if (!result.synced) Alert.alert("Token belum terkirim ke server", "Token didapat, tapi belum tersimpan di server. Coba lagi saat terhubung internet.");
     }
+    else Alert.alert("Token push belum didapat", result.message);
   };
 
-  const pushInfo = PUSH_STATUS[push.status];
-  const received = push.lastReceived;
+  const copyToken = async () => {
+    if (!pushToken) return;
+    await Clipboard.setStringAsync(pushToken);
+    Alert.alert("Tersalin", "Tempel token ini di expo.dev/notifications untuk mengirim push ke HP ini.");
+  };
 
   return (
     <View style={styles.wrap}>
@@ -101,42 +92,23 @@ export function NotificationSettings() {
                   </Pressable>
                 );
               })}
-            </View> 
+            </View>
           ) : null}
         </View>
       ))}
-      <Pressable onPress={() => void test()} style={({ pressed }) => [styles.test, { borderColor: colors.brandPrimary }, pressed && { opacity: 0.75 }]}>
-        <Ionicons name="notifications-outline" size={19} color={colors.brandPrimary} />
-        <Text style={[styles.testText, { color: colors.brandPrimary }]}>Coba kirim notifikasi</Text>
-      </Pressable>
 
-      <View style={styles.pushBox}>
-        <Text style={styles.pushTitle}>Push jarak jauh</Text>
-        <View style={styles.pushStatusRow}>
-          <Ionicons name={pushInfo.icon} size={19} color={push.status === "registered" ? colors.brandSecondary : colors.muted} />
-          <Text style={styles.pushStatus}>{pushInfo.label}</Text>
-        </View>
-        {push.message ? <Text style={styles.noticeText}>{push.message}</Text> : null}
-        {push.token ? (
-          <>
-            <Text selectable style={styles.token}>{push.token}</Text>
-            <Text style={styles.noticeText}>Tahan token di atas untuk menyalinnya, lalu tempel di expo.dev/notifications untuk uji kirim dari luar HP.</Text>
-          </>
-        ) : null}
-        {received ? (
-          <Text style={styles.noticeText}>
-            Terakhir diterima ({received.remote ? "push jarak jauh" : "notifikasi lokal"}): {received.title || "tanpa judul"}{received.body ? ` - ${received.body}` : ""}
-          </Text>
-        ) : null}
-        <Pressable onPress={() => void registerPushToken(true)} disabled={push.status === "registering"} style={({ pressed }) => [styles.test, styles.pushButton, { borderColor: colors.brandPrimary }, (pressed || push.status === "registering") && { opacity: 0.6 }]}>
-          <Ionicons name="refresh-outline" size={18} color={colors.brandPrimary} />
-          <Text style={[styles.testText, { color: colors.brandPrimary }]}>Daftarkan ulang perangkat</Text>
+      <Text style={[styles.heading, { marginTop: 22 }]}>Token push perangkat</Text>
+      <Text style={styles.sub}>Alamat unik HP ini di Expo Push Service. Dipakai server untuk mengirim notifikasi jarak jauh, yang saat diketuk membuka layar sesuai data "route".</Text>
+      {pushToken ? (
+        <Pressable onPress={() => void copyToken()} style={[styles.notice, { marginTop: 10 }]}>
+          <Ionicons name="copy-outline" size={20} color={colors.brandSecondary} />
+          <Text selectable style={styles.noticeText}>{pushToken}</Text>
         </Pressable>
-        <Pressable onPress={() => void sendRemote()} disabled={push.status !== "registered"} style={({ pressed }) => [styles.test, styles.pushButton, { borderColor: colors.brandPrimary }, (pressed || push.status !== "registered") && { opacity: 0.5 }]}>
-          <Ionicons name="cloud-upload-outline" size={18} color={colors.brandPrimary} />
-          <Text style={[styles.testText, { color: colors.brandPrimary }]}>Kirim push uji dari server</Text>
-        </Pressable>
-      </View>
+      ) : null}
+      <Pressable disabled={registering} onPress={() => void registerToken()} style={({ pressed }) => [styles.test, { borderColor: colors.brandPrimary }, (pressed || registering) && { opacity: 0.6 }]}>
+        <Ionicons name="key-outline" size={19} color={colors.brandPrimary} />
+        <Text style={[styles.testText, { color: colors.brandPrimary }]}>{registering ? "Mendaftarkan..." : pushToken ? "Daftar ulang token" : "Daftarkan token push"}</Text>
+      </Pressable>
     </View>
   );
 }
@@ -155,10 +127,4 @@ const useStyles = makeStyles((colors) => StyleSheet.create({
   noticeText: { flex: 1, color: colors.muted, fontSize: 12, lineHeight: 17 },
   test: { minHeight: 46, borderRadius: 23, borderWidth: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, marginTop: 16 },
   testText: { fontSize: 14, fontWeight: "800" },
-  pushBox: { marginTop: 22, padding: 14, borderRadius: 16, backgroundColor: colors.surfaceSecondary, gap: 8 },
-  pushTitle: { color: colors.onSurface, fontSize: 15, fontWeight: "900" },
-  pushStatusRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  pushStatus: { flex: 1, color: colors.onSurface, fontSize: 13, fontWeight: "800" },
-  token: { color: colors.muted, fontSize: 11, lineHeight: 16 },
-  pushButton: { marginTop: 4 },
 }));

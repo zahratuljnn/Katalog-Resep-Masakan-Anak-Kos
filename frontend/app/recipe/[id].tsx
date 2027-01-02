@@ -59,7 +59,9 @@ export default function RecipeDetail() {
       <Text style={styles.sectionTitle}>Bahan-bahan</Text>
       {recipe.ingredients.map((ingredient, index) => (
         <View key={`${ingredient.name}-${index}`} style={[styles.ingredient, { borderBottomColor: colors.divider }]}>
-          <View style={[styles.bullet, { backgroundColor: colors.brandTertiary }]}><Ionicons name="checkmark" size={14} color={colors.brandPrimary} /></View>
+          <View style={[styles.bullet, {
+             backgroundColor: colors.brandTertiary }]}>
+              <Ionicons name="checkmark" size={14} color={colors.brandPrimary} /></View>
           <Text style={styles.ingredientName}>{ingredient.name}</Text>
           <Text style={styles.ingredientAmount}>{ingredient.amount}</Text>
         </View>

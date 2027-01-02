@@ -4,6 +4,10 @@ import React, { createContext, useContext, useEffect, useMemo, useRef, useState 
 
 import { api, ApiError, cachedValue, HomeData, PantryItem, Recipe, ShoppingItem } from "@/src/api";
 import { useAuth } from "@/src/auth";
+import { isTempId, makeTempId, NewOp } from "@/src/offline-queue";
+import { offlineQueue } from "@/src/offline-sync";
+import { registerForPushNotificationsAsync } from "@/src/push-token";
+import { storage } from "@/src/utils/storage";
 import { clearAllReminders, DEFAULT_PREFS, getNotifications, loadPrefs, NotificationPrefs, savePrefs, syncReminders } from "@/src/notifications";
 
 type Store = {
@@ -55,6 +59,8 @@ export function MealiciousProvider({ children }: { children: React.ReactNode }) 
     if (!signedInRef.current) return;
     setLoading(true);
     try {
+      // Kirim dulu perubahan yang dibuat saat offline, supaya data dari server sudah memuatnya.
+      await offlineQueue.flush().catch(() => undefined);
       const [nextHome, nextRecipes, nextFavorites, nextPantry, nextShopping] = await Promise.all([api.home(), api.recipes(), api.favorites(), api.pantry(), api.shopping()]);
       setHome(nextHome); setRecipes(nextRecipes); setFavorites(nextFavorites); setPantry(nextPantry); setShopping(nextShopping); setOffline(false);
     } catch (error) {
@@ -125,19 +131,87 @@ export function MealiciousProvider({ children }: { children: React.ReactNode }) 
     void syncReminders({ prefs: notifPrefs, pantry, shopping, suggestion });
   }, [authStatus, signedIn, prefsLoaded, loading, notifPrefs, pantryKey, shoppingKey, suggestion?.id]);
 
+  // MODE OFFLINE: simpan kondisi terbaru ke perangkat setiap kali berubah, jadi perubahan
+  // yang dibuat tanpa internet tidak hilang saat aplikasi ditutup lalu dibuka lagi.
+  useEffect(() => {
+    if (!signedIn || loading) return;
+    void storage.setItem("cache_pantry", pantry as unknown as unknown[]);
+    void storage.setItem("cache_shopping", shopping as unknown as unknown[]);
+    void storage.setItem("cache_favorites", favorites as unknown as unknown[]);
+  }, [signedIn, loading, pantry, shopping, favorites]);
+
+  // Setelah masuk akun, daftarkan token push perangkat ke backend (hanya kalau izin sudah diberikan; tidak memunculkan dialog).
+  useEffect(() => {
+    if (Platform.OS === "web" || !signedIn) return;
+    void registerForPushNotificationsAsync(false);
+  }, [signedIn]);
+
+  // Selama offline, coba kirim ulang antrean tiap 20 detik; berhenti sendiri begitu koneksi kembali.
+  useEffect(() => {
+    if (!signedIn || !offline) return;
+    const timer = setInterval(() => { void refresh(); }, 20000);
+    return () => clearInterval(timer);
+  }, [signedIn, offline]);
+
+  // Gagal karena offline -> masuk antrean. Ditolak server -> ambil ulang data asli dari server.
+  const queueOrRefresh = async (error: unknown, op: NewOp) => {
+    if (error instanceof ApiError && !error.offline) { void refresh(); return; }
+    await offlineQueue.enqueue(op);
+    setOffline(true);
+  };
+
   const toggleFavorite = async (recipe: Recipe) => {
     const exists = favorites.some((item) => item.id === recipe.id);
     setFavorites((current) => exists ? current.filter((item) => item.id !== recipe.id) : [...current, recipe]);
-    try { await api.toggleFavorite(recipe.id); } catch { setOffline(true); }
+    try { await api.toggleFavorite(recipe.id); } catch (error) { await queueOrRefresh(error, { kind: "favorite", recipeId: recipe.id }); }
   };
 
   const addPantry = async (item: Omit<PantryItem, "id">) => {
-    try { const saved = await api.addPantry(item); setPantry((current) => [...current.filter((existing) => existing.name.toLowerCase() !== saved.name.toLowerCase()), saved]); setOffline(false); } catch { setOffline(true); }
+    const withoutSameName = (current: PantryItem[]) => current.filter((existing) => existing.name.toLowerCase() !== item.name.toLowerCase());
+    try {
+      const saved = await api.addPantry(item);
+      setPantry((current) => [...withoutSameName(current), saved]);
+      setOffline(false);
+    } catch (error) {
+      if (error instanceof ApiError && !error.offline) return;
+      const tempId = makeTempId();
+      setPantry((current) => [...withoutSameName(current), { ...item, id: tempId }]);
+      await offlineQueue.enqueue({ kind: "addPantry", tempId, item });
+      setOffline(true);
+    }
   };
-  const deletePantry = async (id: string) => { setPantry((current) => current.filter((item) => item.id !== id)); try { await api.deletePantry(id); } catch { setOffline(true); } };
-  const addShopping = async (name: string, amount: string) => { try { const item = await api.addShopping({ name, amount }); setShopping((current) => [...current, item]); setOffline(false); } catch { setOffline(true); } };
-  const toggleShopping = async (id: string) => { setShopping((current) => current.map((item) => item.id === id ? { ...item, checked: !item.checked } : item)); try { await api.toggleShopping(id); } catch { setOffline(true); } };
-  const deleteShopping = async (id: string) => { setShopping((current) => current.filter((item) => item.id !== id)); try { await api.deleteShopping(id); } catch { setOffline(true); } };
+
+  const deletePantry = async (id: string) => {
+    setPantry((current) => current.filter((item) => item.id !== id));
+    if (isTempId(id)) { await offlineQueue.dropWhere((op) => op.kind === "addPantry" && op.tempId === id); return; }
+    try { await api.deletePantry(id); } catch (error) { await queueOrRefresh(error, { kind: "deletePantry", targetId: id }); }
+  };
+
+  const addShopping = async (name: string, amount: string) => {
+    try {
+      const item = await api.addShopping({ name, amount });
+      setShopping((current) => [...current, item]);
+      setOffline(false);
+    } catch (error) {
+      if (error instanceof ApiError && !error.offline) return;
+      const tempId = makeTempId();
+      setShopping((current) => [...current, { id: tempId, name, amount, checked: false }]);
+      await offlineQueue.enqueue({ kind: "addShopping", tempId, item: { name, amount } });
+      setOffline(true);
+    }
+  };
+
+  const toggleShopping = async (id: string) => {
+    setShopping((current) => current.map((item) => item.id === id ? { ...item, checked: !item.checked } : item));
+    if (isTempId(id)) { await offlineQueue.enqueue({ kind: "toggleShopping", targetId: id }); return; }
+    try { await api.toggleShopping(id); } catch (error) { await queueOrRefresh(error, { kind: "toggleShopping", targetId: id }); }
+  };
+
+  const deleteShopping = async (id: string) => {
+    setShopping((current) => current.filter((item) => item.id !== id));
+    if (isTempId(id)) { await offlineQueue.dropWhere((op) => (op.kind === "addShopping" && op.tempId === id) || (op.kind === "toggleShopping" && op.targetId === id)); return; }
+    try { await api.deleteShopping(id); } catch (error) { await queueOrRefresh(error, { kind: "deleteShopping", targetId: id }); }
+  };
 
   const value = useMemo(() => ({ home, recipes, favorites, pantry, shopping, offline, loading, refresh, toggleFavorite, addPantry, deletePantry, addShopping, toggleShopping, deleteShopping, randomRecipe, clearRandomRecipe: () => setRandomRecipe(null), notifPrefs, updateNotifPrefs }), [home, recipes, favorites, pantry, shopping, offline, loading, randomRecipe, notifPrefs]);
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;

@@ -3,7 +3,11 @@ import Constants from "expo-constants";
 
 import { storage } from "@/src/utils/storage";
 
-export type Ingredient = { name: string; amount: string; category: string };
+export type Ingredient = { 
+  name: string; 
+  amount: string; 
+  category: string 
+};
 export type Recipe = {
   id: string;
   title: string;
@@ -31,6 +35,7 @@ const ACCESS_KEY = "auth_token";
 const REFRESH_KEY = "refresh_token";
 const PROFILE_KEY = "mealicious_profile";
 const REQUEST_TIMEOUT_MS = 60000;
+const STARTUP_TIMEOUT_MS = 8000;
 
 export class ApiError extends Error {
   offline: boolean;
@@ -57,9 +62,13 @@ function requireBackend() {
 }
 
 // fetch tanpa batas waktu bisa menggantung lama kalau alamat backend salah/tidak terjangkau.
-async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
+async function fetchWithTimeout(
+  url: string, 
+  init: RequestInit, 
+  timeoutMs = REQUEST_TIMEOUT_MS): 
+  Promise<Response> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetch(url, { ...init, signal: controller.signal });
   } finally {
@@ -128,7 +137,8 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
       headers: { Accept: "application/json", "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-  } catch (error) { throw new ApiError(`Gagal ke ${BACKEND_URL}/api${path} - ${String(error)}`, true);
+    } catch (error) {
+    throw new ApiError(`Gagal ke ${BACKEND_URL}/api${path} - ${String(error)}`, true);
   }
   if (!response.ok) throw new ApiError(describeError(response.status, await response.text()), false, response.status);
   return (await response.json()) as T;
@@ -165,7 +175,8 @@ function refreshSession() {
   return refreshInFlight;
 }
 
-async function request<T>(path: string, init: RequestInit = {}, retry = true): Promise<T> {
+// timeoutMs opsional: dipakai saat aplikasi dibuka supaya tidak menunggu lama kalau internet mati.
+async function request<T>(path: string, init: RequestInit = {}, retry = true, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
   requireBackend();
   const token = await storage.secureGet<string | null>(ACCESS_KEY, null);
   if (!token) throw new ApiError("Silakan masuk dulu.", false, 401);
@@ -174,7 +185,7 @@ async function request<T>(path: string, init: RequestInit = {}, retry = true): P
     response = await fetchWithTimeout(`${BACKEND_URL}/api${path}`, {
       ...init,
       headers: { Accept: "application/json", ...(init.body ? { "Content-Type": "application/json" } : {}), ...(init.headers || {}), Authorization: `Bearer ${token}` },
-    });
+    }, timeoutMs);
   } catch {
     throw new ApiError("Tidak dapat terhubung ke Mealicious", true);
   }
@@ -182,7 +193,7 @@ async function request<T>(path: string, init: RequestInit = {}, retry = true): P
     if (!retry) return expireSession();
     const fresh = await refreshSession();
     if (!fresh) return expireSession();
-    return request<T>(path, init, false);
+    return request<T>(path, init, false, timeoutMs);
   }
   if (!response.ok) throw new ApiError(describeError(response.status, await response.text()), false, response.status);
   return (await response.json()) as T;
@@ -199,7 +210,8 @@ export const auth = {
     await saveSession(session);
     return { user_id: session.user_id, name: session.name, email: session.email };
   },
-  me: () => request<AuthUser>("/auth/me"),
+  // Batas tunggu 8 detik: tanpa internet, aplikasi cepat masuk memakai profil tersimpan.
+  me: () => request<AuthUser>("/auth/me", {}, true, STARTUP_TIMEOUT_MS),
   logout: () => clearSession(),
   async hasSession() {
     return Boolean(await storage.secureGet<string | null>(ACCESS_KEY, null));
@@ -241,8 +253,6 @@ export const api = {
   toggleShopping: (id: string) => request<ShoppingItem>(`/shopping/${id}`, { method: "PATCH" }),
   deleteShopping: (id: string) => request<{ deleted: boolean }>(`/shopping/${id}`, { method: "DELETE" }),
   registerPushToken: (token: string, platform: "android" | "ios") => request<{ registered: boolean }>("/push/register", { method: "POST", body: JSON.stringify({ token, platform }) }),
-  sendTestPush: (options: { title?: string; body?: string; route?: string; delay_seconds?: number } = {}) => request<{ devices: number; accepted: number; errors: string[] }>("/push/test", { method: "POST", body: JSON.stringify(options) }),
-  nearbyStores: (lat: number, lng: number) => request<Array<{ id: string; name: string; distance: string; type: string }>>(`/stores/nearby?lat=${lat}&lng=${lng}`),
 };
 
 export async function cachedValue<T extends import("@/src/utils/storage/storage-base").StorageItemValue>(key: string, fallback: T) {
